@@ -1,0 +1,238 @@
+blueprint:
+  name: 行事曆行程觸發多場景 / 多腳本（duration offset 版）
+  description: 行程「開始前」或「結束後」依 offset 觸發，批次執行 Scene／Script；支援時間 / 星期 / Global Condition 與通知
+  domain: automation
+  author: WOOW TECH CO., LTD.
+
+  input:
+    # ─── 行事曆 & Offset ───────────────────
+    calendar:
+      name: 行事曆
+      icon: mdi:calendar
+      collapsed: true
+      input:
+        my_calendar_entity:
+          name: 行事曆實體
+          default: []
+          selector:
+            entity:
+              filter: { domain: calendar }
+
+        offset_time_event_start:
+          name: 行程開始 Offset
+          description: |
+            使用 **負值** 表示「提前」。  
+            例： minutes: -5 ＝ 行程開始前 5 分鐘觸發
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+          selector:
+            duration: {}
+
+        offset_time_event_end:
+          name: 行程結束 Offset
+          description: |
+            使用 **正值** 表示「結束後」。  
+            例： minutes: 5 ＝ 行程結束 5 分鐘後觸發
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+          selector:
+            duration: {}
+
+    # ─── 行程開始 → 動作 ───────────────────
+    start_actions:
+      name: 行程開始動作
+      icon: mdi:play
+      collapsed: true
+      input:
+        target_scenes_start:
+          name: 要啟動的 Scene (複選)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter: { domain: scene }
+        target_scripts_start:
+          name: 要啟動的 Script (複選)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter: { domain: script }
+
+    # ─── 行程結束 → 動作 ───────────────────
+    end_actions:
+      name: 行程結束動作
+      icon: mdi:stop
+      collapsed: true
+      input:
+        target_scenes_end:
+          name: 要啟動的 Scene (複選)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter: { domain: scene }
+        target_scripts_end:
+          name: 要啟動的 Script (複選)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter: { domain: script }
+
+    # ─── 時間 / 星期 條件 (選填) ────────────
+    condition_time:
+      name: 執行時間 (選填)
+      icon: mdi:clock-time-five-outline
+      collapsed: true
+      input:
+        after_this_time:
+          name: 開始時間
+          default: "00:00:00"
+          selector: { time: {} }
+        before_this_time:
+          name: 結束時間
+          default: "23:59:59"
+          selector: { time: {} }
+        condition_weekday:
+          name: 生效星期
+          default: [mon, tue, wed, thu, fri, sat, sun]
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - { label: 週一, value: mon }
+                - { label: 週二, value: tue }
+                - { label: 週三, value: wed }
+                - { label: 週四, value: thu }
+                - { label: 週五, value: fri }
+                - { label: 週六, value: sat }
+                - { label: 週日, value: sun }
+
+    # ─── Global Conditions (選填) ──────────
+    global_conditions_settings:
+      name: Global Conditions (選填)
+      icon: mdi:earth
+      collapsed: true
+      input:
+        global_conditions:
+          name: Global Conditions
+          default: []
+          selector:
+            condition: {}
+
+    # ─── 通知設定 ──────────────────────────
+    notify_settings:
+      name: 通知
+      icon: mdi:bell-ring
+      collapsed: true
+      input:
+        send_push_notify:
+          name: 是否同步推送 notify.notify
+          default: y
+          selector:
+            select:
+              options:
+                - { label: 是, value: y }
+                - { label: 否, value: n }
+        notify_title:
+          name: 通知標題 (留空自動產生)
+          default: ""
+          selector: { text: {} }
+        notify_message:
+          name: 通知內容 (留空自動產生，可寫 Jinja)
+          default: ""
+          selector: { text: {} }
+
+# ─── 變數 ────────────────────────────────
+variables:
+  _cal: !input my_calendar_entity
+  _friendly: "{{ state_attr(_cal,'friendly_name') or _cal }}"
+  _sc_start: !input target_scenes_start
+  _sp_start: !input target_scripts_start
+  _sc_end:   !input target_scenes_end
+  _sp_end:   !input target_scripts_end
+  _push:     !input send_push_notify
+  _t_in:     !input notify_title
+  _m_in:     !input notify_message
+
+# ─── 觸發：Calendar + duration Offset ────
+trigger:
+  - platform: calendar
+    entity_id: !input my_calendar_entity
+    event: start
+    offset: !input offset_time_event_start
+    id: cal_start
+
+  - platform: calendar
+    entity_id: !input my_calendar_entity
+    event: end
+    offset: !input offset_time_event_end
+    id: cal_end
+
+# ─── 條件 ────────────────────────────────
+condition:
+  - condition: time
+    after: !input after_this_time
+    before: !input before_this_time
+    weekday: !input condition_weekday
+  - condition: !input global_conditions
+
+# ─── 動作 ────────────────────────────────
+action:
+  # 未選行事曆 → 報錯並停止
+  - if: "{{ _cal | length == 0 }}"
+    then:
+      - service: persistent_notification.create
+        data:
+          title: 行事曆藍圖設定錯誤
+          message: 尚未選擇行事曆，無法觸發
+      - stop: 無行事曆
+
+  - variables:
+      _when: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      _title: "{{ _t_in | default('行程觸發 - ' ~ _friendly, true) }}"
+      _msg: >
+        {% if _m_in %}
+          {{ _m_in }}
+        {% else %}
+          行程「{{ _friendly }}」在 {{ _when }}
+          {% if trigger.id == 'cal_start' %}（開始觸發）{% else %}（結束觸發）{% endif %}
+        {% endif %}
+
+  # 執行對應 Scene / Script
+  - choose:
+      - conditions: "{{ trigger.id == 'cal_start' }}"
+        sequence:
+          - service: scene.turn_on
+            target: { entity_id: "{{ _sc_start }}" }
+          - service: script.turn_on
+            target: { entity_id: "{{ _sp_start }}" }
+
+      - conditions: "{{ trigger.id == 'cal_end' }}"
+        sequence:
+          - service: scene.turn_on
+            target: { entity_id: "{{ _sc_end }}" }
+          - service: script.turn_on
+            target: { entity_id: "{{ _sp_end }}" }
+
+  # 持久通知
+  - service: persistent_notification.create
+    data:
+      title: "{{ _title }}"
+      message: "{{ _msg }}"
+
+  # 推播（可關）
+  - if: "{{ _push == 'y' }}"
+    then:
+      - service: notify.notify
+        data:
+          title: "{{ _title }}"
+          message: "{{ _msg }}"
+
+mode: single
