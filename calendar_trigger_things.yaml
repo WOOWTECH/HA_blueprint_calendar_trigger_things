@@ -21,7 +21,7 @@ blueprint:
         offset_time_event_start:
           name: 行程開始 Offset
           description: |
-            使用 **負值** 表示「提前」。  
+            使用 **負值** 表示「提前」。
             例： minutes: -5 ＝ 行程開始前 5 分鐘觸發
           default:
             hours: 0
@@ -33,7 +33,7 @@ blueprint:
         offset_time_event_end:
           name: 行程結束 Offset
           description: |
-            使用 **正值** 表示「結束後」。  
+            使用 **正值** 表示「結束後」。
             例： minutes: 5 ＝ 行程結束 5 分鐘後觸發
           default:
             hours: 0
@@ -48,20 +48,16 @@ blueprint:
       icon: mdi:play
       collapsed: true
       input:
-        target_scenes_start:
-          name: 要啟動的 Scene (複選)
+        target_entities_start:
+          name: 要啟動的 Scene / Script (複選)
+          description: 可同時選擇多個 Scene 與 Script，行程開始時一併執行
           default: []
           selector:
             entity:
               multiple: true
-              filter: { domain: scene }
-        target_scripts_start:
-          name: 要啟動的 Script (複選)
-          default: []
-          selector:
-            entity:
-              multiple: true
-              filter: { domain: script }
+              filter:
+                - domain: scene
+                - domain: script
 
     # ─── 行程結束 → 動作 ───────────────────
     end_actions:
@@ -69,20 +65,16 @@ blueprint:
       icon: mdi:stop
       collapsed: true
       input:
-        target_scenes_end:
-          name: 要啟動的 Scene (複選)
+        target_entities_end:
+          name: 要啟動的 Scene / Script (複選)
+          description: 可同時選擇多個 Scene 與 Script，行程結束時一併執行
           default: []
           selector:
             entity:
               multiple: true
-              filter: { domain: scene }
-        target_scripts_end:
-          name: 要啟動的 Script (複選)
-          default: []
-          selector:
-            entity:
-              multiple: true
-              filter: { domain: script }
+              filter:
+                - domain: scene
+                - domain: script
 
     # ─── 時間 / 星期 條件 (選填) ────────────
     condition_time:
@@ -122,6 +114,7 @@ blueprint:
       input:
         global_conditions:
           name: Global Conditions
+          description: 額外條件，全部滿足時才執行動作（留空表示無額外條件）
           default: []
           selector:
             condition: {}
@@ -153,13 +146,11 @@ blueprint:
 variables:
   _cal: !input my_calendar_entity
   _friendly: "{{ state_attr(_cal,'friendly_name') or _cal }}"
-  _sc_start: !input target_scenes_start
-  _sp_start: !input target_scripts_start
-  _sc_end:   !input target_scenes_end
-  _sp_end:   !input target_scripts_end
-  _push:     !input send_push_notify
-  _t_in:     !input notify_title
-  _m_in:     !input notify_message
+  _targets_start: !input target_entities_start
+  _targets_end: !input target_entities_end
+  _push: !input send_push_notify
+  _t_in: !input notify_title
+  _m_in: !input notify_message
 
 # ─── 觸發：Calendar + duration Offset ────
 trigger:
@@ -181,7 +172,8 @@ condition:
     after: !input after_this_time
     before: !input before_this_time
     weekday: !input condition_weekday
-  - condition: !input global_conditions
+  - condition: and
+    conditions: !input global_conditions
 
 # ─── 動作 ────────────────────────────────
 action:
@@ -205,21 +197,23 @@ action:
           {% if trigger.id == 'cal_start' %}（開始觸發）{% else %}（結束觸發）{% endif %}
         {% endif %}
 
-  # 執行對應 Scene / Script
+  # 執行對應 Scene / Script（使用統一的 homeassistant.turn_on）
   - choose:
       - conditions: "{{ trigger.id == 'cal_start' }}"
         sequence:
-          - service: scene.turn_on
-            target: { entity_id: "{{ _sc_start }}" }
-          - service: script.turn_on
-            target: { entity_id: "{{ _sp_start }}" }
+          - if: "{{ _targets_start | length > 0 }}"
+            then:
+              - service: homeassistant.turn_on
+                target:
+                  entity_id: "{{ _targets_start }}"
 
       - conditions: "{{ trigger.id == 'cal_end' }}"
         sequence:
-          - service: scene.turn_on
-            target: { entity_id: "{{ _sc_end }}" }
-          - service: script.turn_on
-            target: { entity_id: "{{ _sp_end }}" }
+          - if: "{{ _targets_end | length > 0 }}"
+            then:
+              - service: homeassistant.turn_on
+                target:
+                  entity_id: "{{ _targets_end }}"
 
   # 持久通知
   - service: persistent_notification.create
